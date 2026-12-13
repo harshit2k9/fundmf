@@ -13,8 +13,11 @@ import {
   mapTransactionRow,
   parseFolioMaster,
 } from "./cams-csv";
+import { applyAmfiCodes, AmfiCodeResolver } from "./amfi";
 import {
+  collectStatementParts,
   createGmailClient,
+  downloadAttachmentBuffer,
   downloadUrl,
   ensureProcessedLabel,
   markProcessed,
@@ -49,7 +52,22 @@ function decodeHtmlEntities(value: string): string {
   return value
     .replace(/&amp;/gi, "&")
     .replace(/&#0*38;/g, "&")
-    .replace(/&quot;/gi, '"');
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;/g, "'")
+    .replace(/&#x27;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">");
+}
+
+/** Normalises a raw href: trim, decode entities, keep absolute http(s) only. */
+function normaliseLink(link: string): string | null {
+  const decoded = decodeHtmlEntities(link).trim();
+  if (!/^https?:\/\//i.test(decoded)) return null;
+  return decoded;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -84,10 +102,29 @@ function decodeTrackerLink(link: string): string | null {
 function extractLinksFromText(text: string): string[] {
   const acc: string[] = [];
   for (const match of text.matchAll(/<a[^>]*href=["']([^"']+)["']/gi)) {
-    acc.push(match[1]);
+    const link = normaliseLink(match[1]);
+    if (link) acc.push(link);
+  }
+  // Some mails print the URL as plain text, without an anchor.
+  for (const match of text.matchAll(/https?:\/\/[^\s"'<>)]+/gi)) {
+    const link = normaliseLink(match[0]);
+    if (link) acc.push(link);
   }
   return acc;
 }
+
+/**
+ * Mail footers carry links that are not statements: unsubscribe, preference
+ * centres, delivery trackers and analytics pixels. Fetching them produced the
+ * persistent "download returned an HTML page" errors, because
+ * `bsdelivery3.kfintech.com/unsub?v=2&a=...` contains "kfintech" and passed the
+ * old filter.
+ */
+const NON_DOWNLOAD_PATH =
+  /\/(unsub|unsubscribe|unsubscribed|optout|opt-out|opt_out|preference|preferences|profile|remove|abuse|feedback|contact|privacy|terms|viewinbrowser|view-online|webview)(\/|\?|#|$)/i;
+const NON_DOWNLOAD_QUERY = /[?&](unsub|unsubscribe|optout|opt-out|unsubid|emailunsub)\b/i;
+const TRACKER_HOST =
+  /(^|\.)(bsdelivery\d*|kfintracker|mailtrack|clickdimensions|sendgrid|list-manage|doubleclick|google-analytics)\./i;
 
 function isDownloadLink(link: string): boolean {
   const lower = link.toLowerCase();
@@ -96,12 +133,27 @@ function isDownloadLink(link: string): boolean {
   if (/google-analytics|doubleclick|facebook\.com\/tr|analytics/i.test(lower)) {
     return false;
   }
+  if (NON_DOWNLOAD_PATH.test(lower) || NON_DOWNLOAD_QUERY.test(lower)) return false;
+  if (TRACKER_HOST.test(lower)) return false;
   // Prefer links that look like file downloads or KFintech portals.
   if (lower.includes("download") || lower.includes(".zip") || lower.includes(".csv") || lower.includes(".txt")) {
     return true;
   }
   if (lower.includes("kfintech") || lower.includes("karvy")) return true;
   return false;
+}
+
+/** Higher score means a better chance of a real statement file. */
+function linkScore(link: string): number {
+  const lower = link.toLowerCase();
+  let score = 0;
+  if (/\.(zip|csv|txt)(\?|$)/.test(lower)) score += 50;
+  if (/dssdownload|reports\/generate|\/download/.test(lower)) score += 40;
+  if (/(^|\.)dss\d*\.kfintech\.com/.test(lower)) score += 20;
+  if (NON_DOWNLOAD_PATH.test(lower) || NON_DOWNLOAD_QUERY.test(lower)) score -= 100;
+  if (TRACKER_HOST.test(lower)) score -= 50;
+  if (/click|track|redirect|c\/\?u=/.test(lower)) score -= 10;
+  return score;
 }
 
 function extractLinks(
@@ -122,7 +174,8 @@ function extractLinks(
       const text = Buffer.from(data, "base64url").toString("utf8");
       // Only anchor hrefs: KFintech puts the real download link in an <a>.
       for (const match of text.matchAll(/<a[^>]*href=["']([^"']+)["']/gi)) {
-        acc.push(match[1]);
+        const link = normaliseLink(match[1]);
+        if (link) acc.push(link);
       }
     } catch {
       // ignore undecodable parts
@@ -150,28 +203,72 @@ function isZipBytes(data: Buffer): boolean {
 function extractDownloadLinksFromHtml(html: string): string[] {
   const acc: string[] = [];
   for (const match of html.matchAll(/<a[^>]*href=["']([^"']+)["']/gi)) {
-    const href = decodeHtmlEntities(match[1]);
-    acc.push(decodeTrackerLink(href) ?? href);
+    acc.push(match[1]);
   }
   // A tracker/console page usually forwards with a meta refresh or a script
   // assignment instead of an anchor.
   for (const match of html.matchAll(
     /<meta[^>]+http-equiv=["']?refresh["']?[^>]*content=["'][^"']*?url=([^"'>\s]+)/gi,
   )) {
-    acc.push(decodeHtmlEntities(match[1]));
+    acc.push(match[1]);
   }
   for (const match of html.matchAll(
     /(?:window\.|document\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']/gi,
   )) {
-    acc.push(decodeHtmlEntities(match[1]));
+    acc.push(match[1]);
   }
   for (const match of html.matchAll(
     /location\.replace\(\s*["']([^"']+)["'][^)]*\)/gi,
   )) {
-    acc.push(decodeHtmlEntities(match[1]));
+    acc.push(match[1]);
   }
-  const resolved = acc.map((link) => decodeTrackerLink(link) ?? link);
+  const resolved: string[] = [];
+  for (const raw of acc) {
+    const link = normaliseLink(raw);
+    if (!link) continue;
+    resolved.push(decodeTrackerLink(raw) ?? link);
+  }
   return [...new Set(resolved)].filter((link) => isDownloadLink(link));
+}
+
+function looksLikeHtml(data: Buffer): boolean {
+  const head = data.slice(0, 256).toString("utf8").toLowerCase();
+  return (
+    head.includes("<!doctype html") ||
+    head.includes("<html") ||
+    head.includes("<head")
+  );
+}
+
+/**
+ * dss.kfintech.com builds the report on demand. The first request answers with
+ * an HTML "please wait, report is being generated" page; the file is ready a
+ * few seconds later on the same URL. Retrying is what turns those errors into
+ * downloads.
+ */
+const REPORT_PENDING = /\b(report (is )?(being )?(generat|prepar)|generating|processing|please wait|try again|not ready|in progress)\b/i;
+
+async function retryWhilePending(link: string, data: Buffer): Promise<Buffer> {
+  if (!looksLikeHtml(data)) return data;
+  if (!REPORT_PENDING.test(data.toString("utf8").slice(0, 4000))) return data;
+
+  let latest = data;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    await sleep(3000 * attempt);
+    try {
+      const retry = await downloadUrl(link);
+      if (retry.length === 0) continue;
+      latest = retry;
+      if (!looksLikeHtml(retry)) return retry;
+    } catch (error) {
+      logger.warn("KFintech report retry failed", {
+        link,
+        attempt,
+        error,
+      });
+    }
+  }
+  return latest;
 }
 
 async function processDownloaded(
@@ -190,11 +287,9 @@ async function processDownloaded(
     return;
   }
 
-  const head = data.slice(0, 256).toString("utf8").toLowerCase();
-  const isHtml =
-    head.includes("<!doctype html") ||
-    head.includes("<html") ||
-    head.includes("<head");
+  if (depth === 0) data = await retryWhilePending(link, data);
+
+  const isHtml = looksLikeHtml(data);
 
   if (isHtml) {
     // One level of indirection: the page may carry the real download link.
@@ -299,6 +394,36 @@ async function readMessage(
     format: "full",
   });
 
+  // A KFintech mail sometimes carries the archive as an attachment instead of
+  // a link. Reading it first avoids pointless downloads of the footer links.
+  const attachmentFiles: StatementFile[] = [];
+  for (const part of collectStatementParts(detail.data.payload)) {
+    const filename = part.filename ?? "attachment";
+    try {
+      const buffer = await downloadAttachmentBuffer(gmail, messageId, part);
+      if (buffer.length === 0) continue;
+
+      if (filename.toLowerCase().endsWith(".zip")) {
+        attachmentFiles.push(
+          ...(await extractStatementFiles(
+            buffer,
+            config.kfintechZipPassword,
+            filename,
+          )),
+        );
+      } else {
+        const text = decodeCsv(buffer);
+        if (text.trim().length > 0) attachmentFiles.push({ filename, text });
+      }
+    } catch (error) {
+      logger.warn("KFintech attachment failed", { messageId, filename, error });
+    }
+  }
+
+  if (attachmentFiles.length > 0) {
+    return { messageId, files: attachmentFiles, failures: 0 };
+  }
+
   const rawLinks = [
     ...new Set([
       ...extractLinks(detail.data.payload),
@@ -311,12 +436,17 @@ async function readMessage(
     .map((link) => decodeTrackerLink(link))
     .filter((link): link is string => Boolean(link));
   const links = [...new Set([...decoded, ...rawLinks])];
-  // Drop obvious non-download links (images, tracking pixels, mailto) so we do
-  // not waste minutes fetching them.
+  // Drop obvious non-download links (images, unsubscribe, mailto) so we do not
+  // waste minutes fetching them.
   const candidates = links.filter((link) => isDownloadLink(link));
-  const toFetch = (candidates.length > 0 ? candidates : links).slice(0, 10);
+  // The statement link is the one that scores highest (a real download URL),
+  // not the first anchor in the footer.
+  const ranked = [...(candidates.length > 0 ? candidates : links)].sort(
+    (left, right) => linkScore(right) - linkScore(left),
+  );
+  const toFetch = ranked.slice(0, 10);
   if (toFetch.length === 0) {
-    errors.push(`Message ${messageId}: no download link found`);
+    errors.push(`Message ${messageId}: no statement attachment or download link found`);
     return { messageId, files: [], failures: 1 };
   }
 
@@ -585,6 +715,9 @@ export async function runKfintechSync(
     foliosMapped = directory.size;
 
     const resolveUid = createUidResolver();
+    // KFintech prints only the RTA scheme code, so resolve the AMFI code from
+    // the scheme name; otherwise the app cannot price those funds.
+    const amfi = await AmfiCodeResolver.load();
 
     for (const bundle of bundles) {
       attachmentsParsed += bundle.files.length;
@@ -618,6 +751,7 @@ export async function runKfintechSync(
         }
 
         if (mappedRows.length > 0) {
+          await applyAmfiCodes(amfi, mappedRows);
           const outcome = await upsertTransactions(
             mappedRows,
             bundle.messageId,
@@ -657,6 +791,8 @@ export async function runKfintechSync(
         unmappedRows,
       });
     }
+
+    await amfi.save();
   } catch (error) {
     fatalError = describeError(error);
     errors.push(fatalError);

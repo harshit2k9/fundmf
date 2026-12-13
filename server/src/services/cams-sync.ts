@@ -5,6 +5,7 @@ import { firestore } from "../firebase";
 import { HttpError } from "../http-error";
 import { logger } from "../logger";
 import type { ParsedTransaction, SyncSummary, SyncTrigger } from "../types";
+import { applyAmfiCodes, AmfiCodeResolver } from "./amfi";
 import {
   FolioDirectory,
   extractRows,
@@ -28,8 +29,11 @@ const FOLIO_DOCUMENT = "settings/folio_directory";
 const MAX_STORED_FOLIOS = 5000;
 /** Where the mapper's own version is cached, to trigger a one-off repair. */
 const SYNC_STATE = "settings/sync_state";
-/** Bump when the mapping changes so already imported rows are rewritten. */
-const DATA_VERSION = 3;
+/**
+ * Bump when the mapping changes so already imported rows are rewritten.
+ * 4: rows carry the AMFI scheme code resolved from the scheme name.
+ */
+const DATA_VERSION = 4;
 
 /** Serialises manual triggers inside one process so two runs cannot overlap. */
 let inProgress = false;
@@ -382,6 +386,7 @@ async function repairRecentStatements(
   gmail: ReturnType<typeof createGmailClient>,
   directory: FolioDirectory,
   resolveUid: (pan: string) => Promise<string>,
+  amfi: AmfiCodeResolver,
 ): Promise<UpsertResult & { rows: number }> {
   const total = { created: 0, updated: 0, unchanged: 0, rows: 0 };
 
@@ -408,6 +413,7 @@ async function repairRecentStatements(
       }
 
       if (mapped.length === 0) continue;
+      await applyAmfiCodes(amfi, mapped);
       const result = await upsertTransactions(mapped, messageId, resolveUid);
       total.created += result.created;
       total.updated += result.updated;
@@ -503,6 +509,9 @@ export async function runCamsSync(
     foliosMapped = directory.size;
 
     const resolveUid = createUidResolver();
+    // The transaction tape carries only the RTA scheme code, so resolve the
+    // AMFI code from the scheme name. Without it the app cannot price a fund.
+    const amfi = await AmfiCodeResolver.load();
 
     // Phase 3: replay the transaction tape against the folio directory.
     for (const bundle of bundles) {
@@ -537,6 +546,7 @@ export async function runCamsSync(
         }
 
         if (mappedRows.length > 0) {
+          await applyAmfiCodes(amfi, mappedRows);
           const outcome = await upsertTransactions(
             mappedRows,
             bundle.messageId,
@@ -589,6 +599,7 @@ export async function runCamsSync(
           gmail,
           directory,
           resolveUid,
+          amfi,
         );
         transactionsCreated += repaired.created;
         transactionsUpdated += repaired.updated;
@@ -600,6 +611,8 @@ export async function runCamsSync(
         logger.error("CAMS repair pass failed", error);
       }
     }
+
+    await amfi.save();
   } catch (error) {
     fatalError = describeError(error);
     errors.push(fatalError);
