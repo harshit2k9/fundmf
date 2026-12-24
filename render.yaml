@@ -23,7 +23,7 @@ services:
       - key: NODE_VERSION
         value: "20.18.0"
       - key: ALLOWED_ORIGINS
-        value: "*"
+        sync: false
       - key: ADMIN_EMAIL
         value: fundmfservices@gmail.com
       - key: FIREBASE_PROJECT_ID
@@ -36,9 +36,10 @@ services:
         sync: false
       - key: GMAIL_REFRESH_TOKEN
         sync: false
-      # Password of the CAMS statement zip. Set it in the Render dashboard to
-      # rotate; the code default (Fund@123) is used when unset.
+      # Set the real archive password in Render's secret environment; there is no code fallback.
       - key: CAMS_ZIP_PASSWORD
+        sync: false
+      - key: KFINTECH_ZIP_PASSWORD
         sync: false
 
   - type: cron
