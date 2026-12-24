@@ -64,3 +64,10 @@ service-account*.json
 
 # Release APKs are build artefacts; keep the 57 MB binaries out of history.
 /apk/*.apk
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+*.key.json
+service-account*.json
