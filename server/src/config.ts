@@ -23,7 +23,10 @@ export const config = {
   port: integer(process.env.PORT, 8080),
 
   /** Comma separated origins, or ["*"] to reflect any origin (bearer tokens). */
-  allowedOrigins: list(process.env.ALLOWED_ORIGINS, ["*"]),
+  allowedOrigins: list(process.env.ALLOWED_ORIGINS, [
+    "http://localhost:3000",
+    "http://localhost:5173",
+  ]),
 
   firebase: {
     projectId: (process.env.FIREBASE_PROJECT_ID ?? "").trim(),
@@ -44,7 +47,7 @@ export const config = {
    * CAMS sends the statement CSVs inside a password protected zip. Override in
    * the Render dashboard when CAMS rotates the archive password.
    */
-  camsZipPassword: (process.env.CAMS_ZIP_PASSWORD ?? "Fund@123").trim(),
+  camsZipPassword: (process.env.CAMS_ZIP_PASSWORD ?? "").trim(),
 
   camsSender: "donotreply@camsonline.com",
   processedLabel: "CAMS_PROCESSED",
@@ -53,7 +56,7 @@ export const config = {
   /** KFintech (Karvy) statement emails. */
   kfintechSender: "distributorcare@kfintech.com",
   kfintechProcessedLabel: "KFIN_PROCESSED",
-  kfintechZipPassword: (process.env.KFINTECH_ZIP_PASSWORD ?? "Fund@123").trim(),
+  kfintechZipPassword: (process.env.KFINTECH_ZIP_PASSWORD ?? "").trim(),
 } as const;
 
 export const gmailQuery =
