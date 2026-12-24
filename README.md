@@ -216,7 +216,7 @@ The pipeline (shared by the endpoint and the cron job, `services/cams-sync.ts`):
 2. Gmail query:
    `from:donotreply@camsonline.com has:attachment (filename:zip OR filename:csv) is:unread`.
 3. Attachments are downloaded as bytes. A `.zip` is opened with the password in
-   `CAMS_ZIP_PASSWORD` (default `Fund@123`) and every CSV inside is unpacked;
+   `CAMS_ZIP_PASSWORD` and every CSV inside is unpacked;
    loose CSV attachments are still accepted.
 4. The investor master ("CSV with Headers" — `FOLIOCHK`, `PAN_NO`, `PRODUCT`,
    `SCH_NAME`) is read first. It maps each AMC + folio to the client's PAN and
@@ -308,9 +308,10 @@ Environment variables (both services need the Firebase and Gmail values):
 | `FIREBASE_PROJECT_ID` | Optional; taken from the service account otherwise |
 | `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` | Secrets |
 | `ADMIN_EMAIL` | Defaults to `fundmfservices@gmail.com` |
-| `ALLOWED_ORIGINS` | Comma separated web origins, or `*` |
+| `ALLOWED_ORIGINS` | Required comma-separated trusted web origins; avoid `*` in production |
 | `CAMS_MAX_MESSAGES` | Optional; unread CAMS emails scanned per run (default 25) |
-| `CAMS_ZIP_PASSWORD` | Password of the CAMS statement zip (default `Fund@123`); rotate in the dashboard |
+| `CAMS_ZIP_PASSWORD` | Required secret for password-protected CAMS archives; configure in the deployment secret store |
+| `KFINTECH_ZIP_PASSWORD` | Required secret for password-protected KFintech archives; configure in the deployment secret store |
 | `PORT` | Render injects this automatically |
 
 If you deploy without the blueprint, add `NODE_VERSION=20.18.0`. `GOOGLE_APPLICATION_CREDENTIALS`
@@ -341,3 +342,12 @@ Finally point the app at the deployed URL with `--dart-define=FUNDMF_API_BASE_UR
 - The investor master must cover every folio in the transaction tape. A folio
   that is not in the master is reported in `unmappedRows` and skipped.
 - Fundmf is a tracking tool, not investment advice.
+
+
+## Deployment security notes
+
+- Configure `ALLOWED_ORIGINS` as an explicit comma-separated allowlist of the deployed web origins. The backend no longer defaults to reflecting every browser origin.
+- Configure `CAMS_ZIP_PASSWORD` and `KFINTECH_ZIP_PASSWORD` in the deployment secret manager. The application intentionally has no built-in archive-password fallback.
+- Keep Firebase service-account JSON and Gmail OAuth credentials in the secret manager only; never commit them or include them in client builds.
+- Review Firestore rules against the actual identity and data ownership model before importing investor data. PAN and transaction records are sensitive financial information.
+- This application is a portfolio/demo implementation; validate calculations, statement parsing, authorization and operational controls before any real financial-data use.
