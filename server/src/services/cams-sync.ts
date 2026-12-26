@@ -33,7 +33,7 @@ const SYNC_STATE = "settings/sync_state";
  * Bump when the mapping changes so already imported rows are rewritten.
  * 4: rows carry the AMFI scheme code resolved from the scheme name.
  */
-const DATA_VERSION = 4;
+const DATA_VERSION = 5;
 
 /** Serialises manual triggers inside one process so two runs cannot overlap. */
 let inProgress = false;
