@@ -24,7 +24,6 @@ class NavRepository {
   final Map<int, _CachedNav> _cache = <int, _CachedNav>{};
   final Map<int, Future<NavQuote?>> _inFlight = <int, Future<NavQuote?>>{};
   final Map<String, _CachedNav> _nameCache = <String, _CachedNav>{};
-  final Map<String, DateTime> _nameMisses = <String, DateTime>{};
   final Map<String, Future<int?>> _codeLookups = <String, Future<int?>>{};
 
   static final DateFormat _mfApiDate = DateFormat('dd-MM-yyyy');
@@ -117,16 +116,8 @@ class NavRepository {
       return cached.quote;
     }
 
-    final missedAt = _nameMisses[key];
-    if (missedAt != null && DateTime.now().difference(missedAt) < _cacheTtl) {
-      return null;
-    }
-
     final code = await _resolveSchemeCode(key, schemeName);
-    if (code == null) {
-      _nameMisses[key] = DateTime.now();
-      return null;
-    }
+    if (code == null) return null;
 
     final quote = await latestNav(code);
     if (quote == null) return null;

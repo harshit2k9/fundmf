@@ -8,8 +8,8 @@ import 'app_colors.dart';
 /// radii, tabular figures for money, and a very small uppercase "eyebrow"
 /// label style used above section titles.
 abstract final class AppTheme {
-  static const double cardRadius = 16;
-  static const double fieldRadius = 10;
+  static const double cardRadius = 18;
+  static const double fieldRadius = 12;
 
   static ThemeData get light {
     final base = ThemeData(
@@ -227,7 +227,7 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         indicatorColor: AppColors.goldWash,
         elevation: 0,
-        height: 66,
+        height: 70,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         iconTheme: WidgetStateProperty.resolveWith(
           (states) => IconThemeData(
