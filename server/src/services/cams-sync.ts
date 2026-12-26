@@ -393,7 +393,7 @@ async function repairRecentStatements(
   const list = await gmail.users.messages.list({
     userId: "me",
     q: `from:${config.camsSender} has:attachment (filename:zip OR filename:csv)`,
-    maxResults: Math.min(config.maxMessages, 8),
+    maxResults: config.maxMessages,
   });
 
   for (const message of list.data.messages ?? []) {
