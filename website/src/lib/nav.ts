@@ -140,6 +140,25 @@ async function searchSchemeCode(schemeName: string): Promise<number | null> {
   return null;
 }
 
+/** Reject a numeric scheme-code hit when MFAPI returned a different scheme. */
+export function navMatchesSchemeName(schemeName: string, quote: NavQuote): boolean {
+  const target = new Set(tokens(schemeName));
+  const candidate = new Set(tokens(quote.schemeName));
+  let overlap = 0;
+  for (const token of target) if (candidate.has(token)) overlap++;
+  if (overlap < 2) return false;
+
+  const expected = schemeName.toLowerCase();
+  const actual = quote.schemeName.toLowerCase();
+  if (expected.includes('direct') && actual.includes('regular')) return false;
+  if ((expected.includes('regular') || !expected.includes('direct')) && actual.includes('direct')) return false;
+  if ((expected.includes('growth') || !expected.includes('idcw')) &&
+      (actual.includes('idcw') || actual.includes('dividend'))) return false;
+  if ((expected.includes('idcw') || expected.includes('dividend')) &&
+      actual.includes('growth')) return false;
+  return true;
+}
+
 export async function latestNavForName(schemeName: string): Promise<NavQuote | null> {
   const key = schemeName.trim().toLowerCase();
   if (!key) return null;
