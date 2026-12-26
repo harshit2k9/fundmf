@@ -1,4 +1,4 @@
-import { latestNavBatch, latestNavForName } from './nav';
+import { latestNavBatch, latestNavForName, navMatchesSchemeName } from './nav';
 import type {
   FundTransaction,
   NavQuote,
@@ -205,25 +205,40 @@ export async function summaryForTransactions(
   }
   const quotes = await latestNavBatch(codes);
 
-  const navByKey = new Map<string, NavQuote>();
-  for (const quote of quotes.values()) {
-    navByKey.set(schemeKeyForCode(quote.schemeCode), quote);
-  }
-
-  // The CAMS R9/R10 feed carries only the RTA scheme code, so those rows have no
-  // AMFI code. Resolve it from the scheme name to keep valuation working.
-  const uncodedNames = new Set<string>();
+  // Resolve NAV per holding, not merely per numeric code. CAMS/RTA codes can
+  // be present without being AMFI scheme codes, and a numeric lookup can even
+  // return a valid quote for an unrelated scheme. Verify the returned scheme
+  // name, then fall back to MFAPI's name search when the code is absent/wrong.
+  const holdingNames = new Map<string, { schemeCode: number; schemeName: string }>();
   for (const transaction of transactions) {
-    if (transaction.schemeCode <= 0 && transaction.schemeName.trim()) {
-      uncodedNames.add(transaction.schemeName);
+    const key = schemeKeyOf(transaction);
+    if (!holdingNames.has(key) && transaction.schemeName.trim()) {
+      holdingNames.set(key, {
+        schemeCode: transaction.schemeCode,
+        schemeName: transaction.schemeName,
+      });
     }
   }
 
   const resolved = await Promise.all(
-    [...uncodedNames].map(async (name) => [name, await latestNavForName(name)] as const),
+    [...holdingNames.entries()].map(async ([key, holding]) => {
+      const codeQuote = holding.schemeCode > 0
+        ? quotes.get(holding.schemeCode)
+        : undefined;
+      if (codeQuote && navMatchesSchemeName(holding.schemeName, codeQuote)) {
+        return [key, codeQuote] as const;
+      }
+      const nameQuote = await latestNavForName(holding.schemeName);
+      if (nameQuote && navMatchesSchemeName(holding.schemeName, nameQuote)) {
+        return [key, nameQuote] as const;
+      }
+      return [key, null] as const;
+    }),
   );
-  for (const [name, quote] of resolved) {
-    if (quote) navByKey.set(schemeKeyForName(name), quote);
+
+  const navByKey = new Map<string, NavQuote>();
+  for (const [key, quote] of resolved) {
+    if (quote) navByKey.set(key, quote);
   }
 
   return calculate(transactions, navByKey);
