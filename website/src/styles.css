@@ -1040,3 +1040,57 @@ tbody tr:hover {
   white-space: nowrap;
   border: 0;
 }
+
+
+/* ----------------------------------------------------- refinement layer --- */
+:root {
+  color-scheme: light;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+button, input, select, textarea { font: inherit; }
+button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid rgba(15, 118, 110, .28);
+  outline-offset: 2px;
+}
+.page { min-width: 0; }
+.card, .panel, .stat, .holding, .table-wrap {
+  transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+.stat:hover, .holding:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, .07);
+}
+.summary {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.summary::after {
+  content: "";
+  position: absolute;
+  width: 260px;
+  height: 260px;
+  right: -95px;
+  top: -150px;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 50%;
+  box-shadow: 0 0 0 28px rgba(255,255,255,.025), 0 0 0 58px rgba(255,255,255,.02);
+  pointer-events: none;
+  z-index: -1;
+}
+.summary-value, .stat strong, .holding-grid strong, .num {
+  font-variant-numeric: tabular-nums;
+}
+.table-wrap { scrollbar-width: thin; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
